@@ -1,4 +1,4 @@
-# Vantage 1.44.153 — WTS / WTB Builder
+# Vantage 1.44.154 — WTS / WTB Builder
 
 Fixes the symptom from GitHub issue #1. Auction suggestions are shown inside
 the Builder so they remain visible in the scaled Market panel. Search ignores
@@ -16,3 +16,6 @@ system-tray menu keeps primary commands on top and groups feature windows by
 purpose. Boat Schedules displays the paused message next to its controls
 rather than leaving an empty table area. None of these changes alter log
 parsing, stored profiles, live services, or the EverQuest installation.
+
+Log Searcher retains its existing keyboard transition between Copy selected
+and the results table, including at scaled sizes.

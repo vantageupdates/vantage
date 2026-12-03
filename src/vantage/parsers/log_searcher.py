@@ -238,6 +238,8 @@ class LogSearcher(ParserWindow):
             self.table.setColumnWidth(index, width)
         layout.addWidget(self.table, 1)
         self.content.addWidget(body, 1)
+        # Preserve the existing keyboard transition between Copy and results.
+        self.setTabOrder(self.refresh_button, self.connect_logs_button)
 
     def _connect_logs(self):
         choose = getattr(QApplication.instance(), "select_logs_folder", None)
