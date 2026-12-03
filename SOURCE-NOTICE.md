@@ -48,7 +48,10 @@ freshness are not guaranteed; mirrored auction values are historical
 references and are never averaged with current PigParse prices. Vantage
 does not bypass browser challenges or operate a new Wiki database service.
 
-Class, race and equipment-slot metadata is loaded from the P99 Planner community snapshot of Project 1999 Wiki data. It is not used as a price source. Optional mobile Internet sharing uses Cloudflare Quick Tunnels and downloads the official signed `cloudflared` Windows binary only with the user's approval.
+Class, race and equipment-slot metadata is loaded from the P99 Planner community snapshot of Project 1999 Wiki data. Vantage also bundles a normalized, data-only P99 Gear Planner fallback
+for item statistics when no verified cache exists; see
+[Gear Search recovery](docs/gear-index-1.44.152.md) for provenance. Neither is
+used as a price source. Optional mobile Internet sharing uses Cloudflare Quick Tunnels and downloads the official signed `cloudflared` Windows binary only with the user's approval.
 
 Optional multi-PC profile sync uses the open-source Syncthing transport (MPL
 2.0), downloaded from its official GitHub release only after the user's click

@@ -1840,18 +1840,26 @@ class QuickBar(ParserWindow):
         menu.removeAction(all_actions.menuAction())
         menu.insertMenu(first_action, all_actions)
         all_actions.setToolTipsVisible(True)
-        for key, button in self._buttons.items():
-            if button.isHidden():
+        groups = {key: group for key, _label, _icon, group in QUICKBAR_ITEMS}
+        for group, title in (
+                ("windows", "Tool windows"), ("tools", "Tools & updates"),
+                ("logs", "EverQuest logs"), ("audio", "Audio"),
+                ("system", "Settings & system")):
+            buttons = [button for key, button in self._buttons.items()
+                       if not button.isHidden() and groups.get(key, "tools") == group]
+            if not buttons:
                 continue
-            action = all_actions.addAction(
-                button.icon(), str(button.property("BaseLabel") or
-                                   button.accessibleName()))
-            action.setEnabled(button.isEnabled())
-            action.setCheckable(button.isCheckable())
-            action.setChecked(button.isChecked())
-            action.setToolTip(button.toolTip())
-            action.triggered.connect(
-                lambda _checked=False, target=button: target.click())
+            all_actions.addSection(title)
+            for button in buttons:
+                action = all_actions.addAction(
+                    button.icon(), str(button.property("BaseLabel") or
+                                       button.accessibleName()))
+                action.setEnabled(button.isEnabled())
+                action.setCheckable(button.isCheckable())
+                action.setChecked(button.isChecked())
+                action.setToolTip(button.toolTip())
+                action.triggered.connect(
+                    lambda _checked=False, target=button: target.click())
         actions["quickbar_actions"] = all_actions.menuAction()
         menu.addSeparator()
         show_header = menu.addAction("Show Quick Bar Header")

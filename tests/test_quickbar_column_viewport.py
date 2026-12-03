@@ -171,10 +171,12 @@ bar._buttons['maps'].setEnabled(False)
 bar._buttons['mute'].setChecked(True)
 menu, menu_actions = bar._build_window_context_menu()
 all_actions = menu_actions['quickbar_actions'].menu()
-entries = {action.text(): action for action in all_actions.actions()}
+entries = {action.text(): action for action in all_actions.actions() if not action.isSeparator()}
+sections = {action.text() for action in all_actions.actions() if action.isSeparator()}
 result['menu_state'] = (
     menu.actions()[0] is menu_actions['quickbar_actions'] and
     len(entries) == sum(not button.isHidden() for button in bar._buttons.values()) and
+    {'Tool windows', 'EverQuest logs', 'Settings & system'} <= sections and
     not entries['Maps'].isEnabled() and entries['Sounds'].isChecked())
 entries[str(bar._buttons['support'].property('BaseLabel'))].trigger()
 result['menu_dispatch'] = calls == ['support']

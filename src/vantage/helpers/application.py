@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QApplication, QDialog, QMenu, QMessageBox, QSystemTrayIcon)
 import semver
 
+from vantage.helpers.quickbar_items import QUICKBAR_ITEM_LABELS
 from vantage.helpers import config, logreader, resource_path
 from vantage.helpers.audio import (
     audio_muted, audio_preflight, master_volume, playback_block_reason,
@@ -65,7 +66,7 @@ config.verify_settings()
 CURRENT_VERSION = semver.VersionInfo(
     major=1,
     minor=44,
-    patch=151,
+    patch=153,
     build=""
 )
 
@@ -105,8 +106,28 @@ class VantageApp(QApplication):
         interface_font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
         self.setFont(interface_font)
         palette = self.palette()
-        palette.setColor(QPalette.ColorRole.Link, QColor('#C7AE76'))
-        palette.setColor(QPalette.ColorRole.LinkVisited, QColor('#9D895E'))
+        # Native Qt widgets need the same dark surface as styled widgets,
+        # including scroll-area content and popups with no local stylesheet.
+        for role, color in (
+            (QPalette.ColorRole.Window, "#10161C"),
+            (QPalette.ColorRole.Base, "#10161C"),
+            (QPalette.ColorRole.AlternateBase, "#141C23"),
+            (QPalette.ColorRole.Button, "#1B242C"),
+            (QPalette.ColorRole.WindowText, "#E8E5DE"),
+            (QPalette.ColorRole.Text, "#E8E5DE"),
+            (QPalette.ColorRole.ButtonText, "#E8E5DE"),
+            (QPalette.ColorRole.PlaceholderText, "#A7B0B4"),
+            (QPalette.ColorRole.Highlight, "#594B2E"),
+            (QPalette.ColorRole.HighlightedText, "#FFF5DC"),
+            (QPalette.ColorRole.ToolTipBase, "#1B242C"),
+            (QPalette.ColorRole.ToolTipText, "#E8E5DE"),
+            (QPalette.ColorRole.Link, "#C7AE76"),
+            (QPalette.ColorRole.LinkVisited, "#9D895E"),
+        ):
+            palette.setColor(role, QColor(color))
+        for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
+                     QPalette.ColorRole.ButtonText):
+            palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#88939A"))
         self.setPalette(palette)
         self._apply_theme()
         self.setWindowIcon(QIcon(resource_path('data/ui/icon.png')))
@@ -1563,6 +1584,9 @@ class VantageApp(QApplication):
                 self._character_context.snapshot()
             config.save()
 
+    def _run_tray_menu(self, menu):
+        return menu.exec(QCursor.pos())
+
     def _menu(self, event):
         """Returns a new QMenu for system tray."""
         menu = QMenu()
@@ -1618,27 +1642,36 @@ class VantageApp(QApplication):
         menu.addSeparator()
 
         parser_toggles = {}
-        for parser in self._parsers:
-            label = {
-                "quickbar": "Quick Bar",
-                "spells": "Buffs & Triggers",
-                "boats": "Boat Schedules",
-                "tick": "Server Tick",
-                "timers": "Smart Timers",
-                "heals": "Heal Chain",
-                "market": "Market",
-                "opendkp": "Guild DKP & More",
-                "zones": "Zones",
-                "quests": "Quests",
-                "items_notes": "Items & Notes",
-                "log_searcher": "Log Searcher",
-                "vantage_ui": "VantageUI",
-            }.get(parser.name, parser.name.title())
-            toggle = menu.addAction(label)
-            toggle.setIcon(game_icon(WINDOW_ICONS.get(parser.name, 'timer')))
+        parser_groups = (
+            ("Combat & spells", ("combat", "spells", "heals", "vitals", "tick")),
+            ("World & quests", ("maps", "zones", "timers", "boats", "quests")),
+            ("Market & guild", ("market", "opendkp", "random_parser")),
+            ("Inventory, logs & UI", ("items_notes", "log_searcher", "vantage_ui")),
+        )
+
+        def add_window(target, parser):
+            label = ("Quick Bar" if parser.name == "quickbar" else
+                     "Buffs & Triggers" if parser.name == "spells" else
+                     QUICKBAR_ITEM_LABELS.get(parser.name, parser.name.replace("_", " ").title()))
+            toggle = target.addAction(label)
+            toggle.setIcon(game_icon(WINDOW_ICONS.get(parser.name, "timer")))
             toggle.setCheckable(True)
             toggle.setChecked(parser.isVisible())
             parser_toggles[toggle] = parser
+
+        by_name = {parser.name: parser for parser in self._parsers}
+        quickbar = by_name.pop("quickbar", None)
+        if quickbar is not None:
+            add_window(menu, quickbar)
+        windows_menu = menu.addMenu("Open tool window")
+        for section, names in parser_groups:
+            available = [by_name.pop(name) for name in names if name in by_name]
+            if available:
+                windows_menu.addSection(section)
+                for parser in available:
+                    add_window(windows_menu, parser)
+        for parser in by_name.values():
+            add_window(windows_menu, parser)
 
         spell_library_action = menu.addAction('Spells & Skills…')
         spell_library_action.setIcon(game_icon('ph-spellbook'))
@@ -1669,7 +1702,7 @@ class VantageApp(QApplication):
         quit_action = menu.addAction('Quit')
         quit_action.setIcon(game_icon('ph-power'))
 
-        action = menu.exec(QCursor.pos())
+        action = self._run_tray_menu(menu)
 
         if action == get_eq_dir_action:
             self.select_logs_folder()

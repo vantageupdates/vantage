@@ -9,7 +9,7 @@ import threading
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QGridLayout, QHeaderView, QLabel,
+    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QToolButton,
     QVBoxLayout)
 
@@ -188,7 +188,15 @@ class LogSearcher(ParserWindow):
         self.source.setObjectName("CombatDataNotice")
         self.source.setWordWrap(True)
         self.source.setAccessibleName("Log Searcher source folder")
-        layout.addWidget(self.source)
+        source_row = QHBoxLayout()
+        source_row.addWidget(self.source, 1)
+        self.connect_logs_button = QPushButton("Connect Logs…")
+        self.connect_logs_button.setIcon(game_icon("ph-folder-open"))
+        self.connect_logs_button.setAccessibleName("Connect the EverQuest Logs folder")
+        self.connect_logs_button.setToolTip("Choose an EverQuest Logs folder without leaving Log Searcher")
+        self.connect_logs_button.clicked.connect(self._connect_logs)
+        source_row.addWidget(self.connect_logs_button)
+        layout.addLayout(source_row)
         self.status = QLabel("Waiting for the local log cache")
         self.status.setObjectName("VantageUIStatus")
         self.status.setWordWrap(True)
@@ -231,6 +239,11 @@ class LogSearcher(ParserWindow):
         layout.addWidget(self.table, 1)
         self.content.addWidget(body, 1)
 
+    def _connect_logs(self):
+        choose = getattr(QApplication.instance(), "select_logs_folder", None)
+        if callable(choose) and choose(parent=self):
+            self.refresh_index(user_initiated=True)
+
     def _logs_directory(self):
         return linked_logs_directory(
             config.data.get("general", {}).get("eq_log_dir"),
@@ -255,7 +268,7 @@ class LogSearcher(ParserWindow):
         if not directory:
             self.source.setText("No EverQuest Logs folder linked")
             self._set_status(
-                "Select the EverQuest Logs folder from the Quick Bar first.")
+                "Choose Connect Logs to select the EverQuest Logs folder.")
             return False
         self.source.setText(f"Source · {directory}")
         self.source.setAccessibleDescription(
@@ -336,7 +349,7 @@ class LogSearcher(ParserWindow):
             return False
         directory = self._logs_directory()
         if not directory:
-            self._set_status("Select the EverQuest Logs folder first.")
+            self._set_status("Choose Connect Logs to select the EverQuest Logs folder.")
             return False
         if self._searching:
             return False

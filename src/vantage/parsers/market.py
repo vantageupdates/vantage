@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import hmac
 import html
+import io
 import json
 import os
 from pathlib import Path
@@ -81,6 +82,9 @@ PIGPARSE_URL = "https://pigparse.azurewebsites.net/ServerIndex/Green"
 P99_PLANNER_URL = "https://p99planner.com/items"
 GEAR_META_URL = "https://p99planner.com/data/meta.json"
 GEAR_DB_URL = "https://p99planner.com/data/p99.sqlite.gz"
+GEAR_SNAPSHOT_SHA256 = "7f1880d77632ba1968069a450be5d112742119e56fdbb2e1e1a44ae48b930c01"
+GEAR_MAX_BYTES = 12 * 1024 * 1024
+GEAR_SNAPSHOT_SOURCE = "P99 Gear Planner · bundled reference snapshot"
 LOCAL_AUCTION_RX = re.compile(
     r"^(?P<seller>[A-Za-z][A-Za-z'`-]*|You) auctions?,?\s+'(?P<message>.*)'$",
     re.IGNORECASE)
@@ -327,11 +331,41 @@ def load_item_eras(path=None):
 
 
 def load_gear_items(path, era_path=None):
-    """Load only sortable/filterable columns from the compressed P99 index."""
-    era_index = load_item_eras(era_path)
+    """Load only sortable/filterable columns from the verified P99 index."""
     columns = ", ".join(GEAR_DB_FIELDS)
-    with sqlite3.connect(path) as database:
+    with sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True) as database:
+        database.execute("PRAGMA trusted_schema=OFF")
         rows = database.execute(f"SELECT {columns} FROM items").fetchall()
+    return _gear_items_from_rows(rows, era_path)
+
+
+def _read_gear_gzip(compressed):
+    if len(compressed) > GEAR_MAX_BYTES:
+        raise ValueError("compressed index is too large")
+    with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as source:
+        data = source.read(GEAR_MAX_BYTES + 1)
+    if len(data) > GEAR_MAX_BYTES:
+        raise ValueError("expanded index is too large")
+    return data
+
+
+def load_bundled_gear_items():
+    """Load a data-only, release-pinned snapshot; never trust mismatched live bytes."""
+    path = Path(resource_path("data/market/p99_gear_snapshot.json.gz"))
+    with path.open("rb") as source:
+        compressed = source.read(GEAR_MAX_BYTES + 1)
+    if not hmac.compare_digest(hashlib.sha256(compressed).hexdigest(), GEAR_SNAPSHOT_SHA256):
+        raise ValueError("bundled index checksum does not match")
+    payload = json.loads(_read_gear_gzip(compressed))
+    if payload["version"] != 1 or tuple(payload["fields"]) != GEAR_DB_FIELDS:
+        raise ValueError("bundled index schema does not match")
+    return _gear_items_from_rows(payload["rows"])
+
+
+def _gear_items_from_rows(rows, era_path=None):
+    if not rows or len(rows) > 50_000:
+        raise ValueError("invalid item count")
+    era_index = load_item_eras(era_path)
     items = []
     text_fields = {
         "name", "clickName", "procName", "wornName", "focusName",
@@ -2979,6 +3013,8 @@ class AuctionComposer(QWidget):
         super().__init__(parent)
         self._catalog = []
         self._by_name = {}
+        self._search_index = []
+        self._matches = []
         self._price_resolver = price_resolver or (lambda _name: 0)
         self._raw_lines = []
         self._linked_lines = []
@@ -3003,8 +3039,7 @@ class AuctionComposer(QWidget):
         root.setSpacing(4)
 
         self.guide = QLabel(
-            "Search item → Add → set price and quantity → Copy WTS. "
-            "Install WTS creates a clickable EQ hotbar button.")
+            "Build a WTS or WTB message for EverQuest or Discord.")
         self.guide.setObjectName("MarketStatSummary")
         self.guide.setWordWrap(True)
         self.guide.setToolTip(
@@ -3040,7 +3075,11 @@ class AuctionComposer(QWidget):
             "Show or hide the one-time EverQuest paste-key instructions")
         self.paste_help_button.clicked.connect(self.show_paste_help)
         source_row.addWidget(self.paste_help_button)
-        root.addLayout(source_row)
+        self.hotbar_panel = QWidget()
+        hotbar_options = QVBoxLayout(self.hotbar_panel)
+        hotbar_options.setContentsMargins(0, 0, 0, 0)
+        hotbar_options.setSpacing(4)
+        hotbar_options.addLayout(source_row)
 
         self.paste_help = QLabel(
             "In EverQuest: Alt+O → Keys → bind “Paste from Clipboard” once. "
@@ -3051,7 +3090,7 @@ class AuctionComposer(QWidget):
         self.paste_help.setWordWrap(True)
         self.paste_help.setVisible(False)
         self.paste_help.setAccessibleName("EverQuest paste instructions")
-        root.addWidget(self.paste_help)
+        hotbar_options.addWidget(self.paste_help)
 
         picker = QHBoxLayout()
         picker.setSpacing(4)
@@ -3073,19 +3112,13 @@ class AuctionComposer(QWidget):
         if clear_item_search:
             clear_item_search.setAccessibleName("Clear item search")
             clear_item_search.setToolTip("Clear the item search text")
-        self._catalog_model = QStringListModel(self)
-        self._completer = QCompleter(self._catalog_model, self)
-        self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self._completer.setFilterMode(Qt.MatchFlag.MatchContains)
-        self._completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-        self._completer.setMaxVisibleItems(14)
-        self.item_search.setCompleter(self._completer)
         self.item_search.returnPressed.connect(self.add_search_item)
         picker.addWidget(self.item_search, 1)
         self.add_button = QPushButton("Add")
         self.add_button.setIcon(game_icon("add"))
         self.add_button.setAccessibleName("Add selected item")
         self.add_button.setToolTip("Add this item to the message builder")
+        self.add_button.setEnabled(False)
         self.add_button.clicked.connect(self.add_search_item)
         picker.addWidget(self.add_button)
         self.copy_button = QPushButton("Copy WTS")
@@ -3095,8 +3128,26 @@ class AuctionComposer(QWidget):
             "Copy clean WTS text; then use EverQuest's Paste from Clipboard key")
         self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self.copy_next)
-        picker.addWidget(self.copy_button)
         root.addLayout(picker)
+
+        self.lookup_results = QListWidget()
+        self.lookup_results.setObjectName("AuctionLookupResults")
+        self.lookup_results.setAccessibleName("P99 item suggestions")
+        self.lookup_results.setToolTip("Choose a match, then press Enter or Add")
+        self.lookup_results.setUniformItemSizes(True)
+        self.lookup_results.setFixedHeight(78)
+        self.lookup_results.hide()
+        self.lookup_results.installEventFilter(self)
+        self.lookup_results.itemSelectionChanged.connect(self._sync_lookup_add)
+        self.lookup_results.itemDoubleClicked.connect(lambda _item: self.add_search_item())
+        root.addWidget(self.lookup_results)
+        self.item_search.installEventFilter(self)
+        self.lookup_status = QLabel()
+        self.lookup_status.setObjectName("MarketGearSource")
+        self.lookup_status.setWordWrap(True)
+        root.addWidget(self.lookup_status)
+        self.item_search.textChanged.connect(self._update_lookup)
+
 
         hotbar_row = QHBoxLayout()
         hotbar_row.setSpacing(4)
@@ -3149,7 +3200,7 @@ class AuctionComposer(QWidget):
         self.hotbutton_button.setEnabled(False)
         self.hotbutton_button.clicked.connect(self.install_hotbuttons)
         hotbar_row.addWidget(self.hotbutton_button)
-        root.addLayout(hotbar_row)
+        hotbar_options.addLayout(hotbar_row)
 
         self.advanced_toggle = QPushButton("Message options")
         self.advanced_toggle.setIcon(game_icon("chevron-bottom"))
@@ -3160,7 +3211,7 @@ class AuctionComposer(QWidget):
             "Collapsed optional auction message customization")
         self.advanced_toggle.setToolTip(
             "Optional: change separators, ending text, templates, and tokens")
-        root.addWidget(self.advanced_toggle)
+
 
         self.advanced_panel = QWidget()
         advanced_layout = QVBoxLayout(self.advanced_panel)
@@ -3220,7 +3271,7 @@ class AuctionComposer(QWidget):
         advanced_layout.addLayout(token_row)
         self.advanced_panel.setVisible(False)
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
-        root.addWidget(self.advanced_panel)
+
 
         self.items = QTableWidget(0, 4)
         self.items.setHorizontalHeaderLabels(("Item", "Price", "Quantity", ""))
@@ -3251,6 +3302,14 @@ class AuctionComposer(QWidget):
             corner.setAccessibleName("Select all auction items")
             corner.setToolTip("Select every item row")
         self.items.setFixedHeight(58)
+        selected_header = QHBoxLayout()
+        selected_label = QLabel("Selected items")
+        selected_label.setObjectName("MarketStatSummary")
+        selected_header.addWidget(selected_label)
+        self.selection_count = QLabel("0 items")
+        self.selection_count.setObjectName("MarketGearSource")
+        selected_header.addWidget(self.selection_count, 1)
+        root.addLayout(selected_header)
         root.addWidget(self.items)
 
         preview_header = QHBoxLayout()
@@ -3267,6 +3326,7 @@ class AuctionComposer(QWidget):
         self.discord_copy_button.setToolTip(
             "Copy WTS as one item per line with clickable Project 1999 Wiki links")
         self.discord_copy_button.clicked.connect(self.copy_discord_next)
+        preview_header.addWidget(self.copy_button)
         preview_header.addWidget(self.discord_copy_button)
         self.clear_button = QPushButton("Clear")
         self.clear_button.setIcon(game_icon("delete"))
@@ -3294,7 +3354,21 @@ class AuctionComposer(QWidget):
         self.paste_note.setToolTip(
             "Titanium strips generated item-link bytes from ordinary chat paste, "
             "so linked messages must be loaded from a character social button.")
-        root.addWidget(self.paste_note)
+        self.paste_note.hide()
+
+        options = QHBoxLayout()
+        options.addWidget(self.advanced_toggle)
+        self.hotbar_toggle = QPushButton("Hotbar options")
+        self.hotbar_toggle.setCheckable(True)
+        self.hotbar_toggle.setAccessibleName("Optional EverQuest Hotbar settings")
+        self.hotbar_toggle.setToolTip("Show character, Hotbar page, button, and installation options")
+        self.hotbar_toggle.toggled.connect(self.hotbar_panel.setVisible)
+        self.hotbar_panel.hide()
+        options.addWidget(self.hotbar_toggle)
+        options.addStretch(1)
+        root.addLayout(options)
+        root.addWidget(self.advanced_panel)
+        root.addWidget(self.hotbar_panel)
         root.addStretch(1)
 
         for field in (
@@ -3304,6 +3378,7 @@ class AuctionComposer(QWidget):
             field.textChanged.connect(self._rebuild)
         self._token_target = self.message_template
         self._refresh_character_ini_choices()
+        self._update_lookup("")
         self._rebuild()
 
     def _toggle_advanced(self, shown):
@@ -3317,10 +3392,8 @@ class AuctionComposer(QWidget):
     def _trade_type_changed(self, *_args):
         selling = self.trade_type.currentIndex() == 0
         self.guide.setText(
-            "Search item → Add → set price and quantity → Copy WTS. "
-            "Use EQ Hotbutton for clickable links." if selling else
-            "Search item → Add → set your offer and quantity → Copy WTB or "
-            "Install WTB button.")
+            "Build a sale message for EverQuest or Discord." if selling else
+            "Build a buying message for EverQuest or Discord.")
         trade_type = "WTS" if selling else "WTB"
         self.link_status.setText(
             "WTS hotbar buttons preserve clickable links · no inventory file needed"
@@ -3426,6 +3499,19 @@ class AuctionComposer(QWidget):
             "Paste from Clipboard key")
 
     def eventFilter(self, watched, event):
+        if (event.type() == QEvent.Type.KeyPress and
+                watched in (self.item_search, self.lookup_results)):
+            key = event.key()
+            if watched is self.item_search and self.lookup_results.isVisible() and key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                count = self.lookup_results.count()
+                row = self.lookup_results.currentRow()
+                selected = (0 if key == Qt.Key.Key_Down else count - 1) if row < 0 else (
+                    (row + (1 if key == Qt.Key.Key_Down else -1)) % count)
+                self.lookup_results.setCurrentRow(selected)
+                return True
+            if watched is self.lookup_results and key in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+                self.add_search_item()
+                return True
         if (event.type() == QEvent.Type.FocusIn and watched in {
                 self.message_template, self.item_template,
                 self.separator, self.suffix}):
@@ -3453,28 +3539,55 @@ class AuctionComposer(QWidget):
         self._refresh_catalog_model()
 
     def _refresh_catalog_model(self):
-        names = sorted(
-            {item.name for item in self._catalog}, key=str.casefold)
-        placeholder = (
-            f"Find among {len(names):,} P99 items…" if names else
-            "Search item name…")
-        self._catalog_model.setStringList(names)
-        self.item_search.setPlaceholderText(placeholder)
+        self._search_index = [(_item_key(item.name), item) for item in self._catalog]
+        self.item_search.setPlaceholderText("Search any part of an item name…")
+        self._update_lookup(self.item_search.text())
+
+    def _update_lookup(self, text):
+        query = _item_key(text)
+        self._matches = []
+        if len(query) >= 2:
+            ranked = [(0 if key == query else 1 if key.startswith(query) else 2, item)
+                      for key, item in self._search_index if query in key]
+            ranked.sort(key=lambda pair: pair[0])
+            self._matches = [item for _, item in ranked]
+        with QSignalBlocker(self.lookup_results):
+            self.lookup_results.clear()
+            for item in self._matches[:40]:
+                self.lookup_results.addItem(item.name)
+            self.lookup_results.setCurrentRow(-1)
+        self.lookup_results.setVisible(bool(self._matches))
+        if not self._catalog:
+            status = "Item catalog unavailable · use Market Refresh to retry"
+        elif len(query) < 2:
+            status = f"{len(self._catalog):,} items available · type at least 2 characters"
+        elif not self._matches:
+            status = "No matches · try a shorter item name"
+        elif len(self._matches) > 40:
+            status = f"{len(self._matches):,} matches · showing 40; narrow the search"
+        else:
+            status = f"{len(self._matches):,} matches · choose one, then press Enter or Add"
+        self.lookup_status.setText(status)
+        self._sync_lookup_add()
 
     def _matching_item(self, text):
         query = _item_key(text)
+        if len(query) < 2:
+            return None
+        selected = self.lookup_results.currentItem()
+        if selected:
+            return self._by_name.get(_item_key(selected.text()))
         exact = self._by_name.get(query)
-        if exact:
-            return exact
-        return next((
-            item for item in self._catalog
-            if query and query in _item_key(item.name)), None)
+        return exact or (self._matches[0] if len(self._matches) == 1 else None)
+
+    def _sync_lookup_add(self):
+        self.add_button.setEnabled(bool(self._matching_item(self.item_search.text())))
 
     def add_search_item(self):
         item = self._matching_item(self.item_search.text())
         if not item:
-            self._set_preview_status(
-                "Choose an item from the suggestions", announce=True)
+            if self._matches:
+                self.lookup_status.setText("Choose an item from the matches first")
             self.item_search.setFocus(Qt.FocusReason.OtherFocusReason)
             return False
         for row in range(self.items.rowCount()):
@@ -3522,6 +3635,7 @@ class AuctionComposer(QWidget):
         self.items.setCellWidget(row, 3, remove)
 
         self.item_search.clear()
+        self.item_search.setFocus(Qt.FocusReason.OtherFocusReason)
         self._copy_index = 0
         self._resize_item_table()
         self._rebuild()
@@ -3578,6 +3692,8 @@ class AuctionComposer(QWidget):
         return entries
 
     def _rebuild(self, *_args):
+        count = self.items.rowCount()
+        self.selection_count.setText(f"{count} item" + ("" if count == 1 else "s"))
         trade_type = "WTB" if self.trade_type.currentIndex() == 1 else "WTS"
         selected = self.selected_entries()
         self._discord_copy_index = 0
@@ -4442,7 +4558,8 @@ class GreenMarket(ParserWindow):
         QApplication.instance()._signals["settings"].config_updated.connect(
             self._market_config_updated)
         self._load_cache(self._server)
-        self._load_gear_cache()
+        if not self._load_gear_cache():
+            self._load_bundled_gear()
         # Cached data is usable immediately. Network initialization is delayed
         # until the event loop is settled so Windows can finish showing the
         # tray and parser tools without a startup CPU/network spike.
@@ -4643,7 +4760,7 @@ class GreenMarket(ParserWindow):
         request = QNetworkRequest(QUrl(page_url(zone_reference_title(requested))))
         request.setTransferTimeout(P99_ENTITY_TIMEOUT_MS)
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         reply = self._network.get(request)
         reply.finished.connect(lambda: self._zone_finished(
             reply, requested, cached_path))
@@ -4784,7 +4901,7 @@ class GreenMarket(ParserWindow):
             slug=quote(target.replace(" ", "_"), safe=""))))
         request.setTransferTimeout(P99_ENTITY_TIMEOUT_MS)
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         reply = self._network.get(request)
         reply.finished.connect(lambda: self._zone_npc_drops_finished(
             reply, mob, target, key, cache_path))
@@ -5147,7 +5264,7 @@ class GreenMarket(ParserWindow):
         request = QNetworkRequest(QUrl(P99_WIKI_API.format(
             slug=quote(wiki_name.replace(" ", "_"), safe=""))))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         reply = self._network.get(request)
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -5238,7 +5355,7 @@ class GreenMarket(ParserWindow):
             return None
         request = QNetworkRequest(QUrl(safe_url))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         reply = self._network.get(request)
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -5376,7 +5493,7 @@ class GreenMarket(ParserWindow):
         request = QNetworkRequest(QUrl(P99_WIKI_API.format(
             slug=quote(str(target).replace(" ", "_"), safe=""))))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         request.setTransferTimeout(P99_ENTITY_TIMEOUT_MS)
         reply = self._network.get(request)
         context = {
@@ -5492,7 +5609,7 @@ class GreenMarket(ParserWindow):
                         filename=quote(str(image_name), safe="._-"))))
                 image_request.setHeader(
                     QNetworkRequest.KnownHeaders.UserAgentHeader,
-                    "Vantage/1.44.151")
+                    "Vantage/1.44.153")
                 image_request.setTransferTimeout(P99_ITEM_TIMEOUT_MS)
                 image_reply = self._network.get(image_request)
                 image_reply.finished.connect(
@@ -5612,28 +5729,40 @@ class GreenMarket(ParserWindow):
             self._footer_layout.addWidget(self._wiki_button, 4, 0)
         QTimer.singleShot(0, self._sync_market_body_size)
 
+    def _install_gear_items(self, items, origin):
+        gear = {_item_key(item.name): item for item in items}
+        self._gear_index_origin = origin
+        self._proxy.set_gear(gear)
+        self._gear_model.set_items(items)
+        self._gear_model.set_prices(self._model.items)
+        self.auction_composer.set_catalog(items)
+        self.auction_composer.refresh_prices()
+        self._live_watch_model.setStringList([item.name for item in items])
+        self._set_stat_sort(self.stat_sort.currentData())
+        self._rebuild_mobile_items()
+        self._update_gear_summary()
+
     def _load_gear_cache(self):
         path = _gear_cache_file()
         if not path.exists():
             return False
         try:
-            items = load_gear_items(path)
-            gear = {_item_key(item.name): item for item in items}
-            self._proxy.set_gear(gear)
-            self._gear_model.set_items(items)
-            self._gear_model.set_prices(self._model.items)
-            self.auction_composer.set_catalog(items)
-            self.auction_composer.refresh_prices()
-            self._live_watch_model.setStringList(
-                [item.name for item in items])
-            self._set_stat_sort(self.stat_sort.currentData())
-            self._rebuild_mobile_items()
-            self._set_gear_status(
-                f"P99 item index · {len(items):,} stats + effects")
-            self._update_gear_summary()
+            self._install_gear_items(load_gear_items(path), "cache")
+            self._set_gear_status(f"P99 item index · {len(self._gear_model.items):,} stats + effects")
             return True
         except (OSError, sqlite3.Error, TypeError, ValueError):
             return False
+
+    def _load_bundled_gear(self):
+        try:
+            self._install_gear_items(load_bundled_gear_items(), "bundled")
+        except (OSError, EOFError, TypeError, KeyError, ValueError):
+            return False
+        self._gear_source = GEAR_SNAPSHOT_SOURCE
+        self._set_gear_status(
+            f"Bundled P99 item index · {len(self._gear_model.items):,} stats + effects",
+            "Search uses the reference snapshot while a verified online update is unavailable.")
+        return True
 
     def _auction_price(self, item_name):
         """Prefer a recent PigParse WTS price for the editable message field."""
@@ -5726,7 +5855,7 @@ class GreenMarket(ParserWindow):
     def _refresh_gear_index(self):
         request = QNetworkRequest(QUrl(GEAR_META_URL))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         reply = self._network.get(request)
         reply.finished.connect(lambda: self._gear_meta_finished(reply))
 
@@ -5742,20 +5871,22 @@ class GreenMarket(ParserWindow):
                 return
             metadata = json.loads(bytes(reply.readAll()).decode("utf-8"))
             expected = str(metadata.get("sqlite", {}).get("sha256", ""))
-            self._gear_source = str(metadata.get("source") or "Project 1999 Wiki")
+            source = str(metadata.get("source") or "Project 1999 Wiki")
             cache = _gear_cache_file()
-            if cache.exists() and expected:
+            if getattr(self, "_gear_index_origin", None) == "cache" and cache.exists() and expected:
                 digest = hashlib.sha256(cache.read_bytes()).hexdigest()
                 if hmac.compare_digest(digest, expected):
+                    self._gear_source = source
                     self._set_gear_status(
                         f"P99 item index · {len(self._gear_model.items):,} stats + effects · current")
                     return
             request = QNetworkRequest(QUrl(GEAR_DB_URL))
             request.setHeader(
                 QNetworkRequest.KnownHeaders.UserAgentHeader,
-                "Vantage/1.44.151")
+                "Vantage/1.44.153")
             db_reply = self._network.get(request)
             db_reply.setProperty("expected_sha256", expected)
+            db_reply.setProperty("gear_source", source)
             db_reply.finished.connect(lambda: self._gear_db_finished(db_reply))
         except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
             if not self._proxy.gear:
@@ -5771,7 +5902,7 @@ class GreenMarket(ParserWindow):
         try:
             if reply.error() != QNetworkReply.NetworkError.NoError:
                 raise ValueError(reply.errorString())
-            payload = gzip.decompress(bytes(reply.readAll()))
+            payload = _read_gear_gzip(bytes(reply.readAll()))
             expected = str(reply.property("expected_sha256") or "")
             digest = hashlib.sha256(payload).hexdigest()
             if not expected or not hmac.compare_digest(digest, expected):
@@ -5780,16 +5911,21 @@ class GreenMarket(ParserWindow):
                 raise ValueError("invalid index format")
             target = _gear_cache_file()
             pending = target.with_suffix(".sqlite.part")
-            pending.write_bytes(payload)
-            pending.replace(target)
-            if not self._load_gear_cache():
-                raise ValueError("the index could not be opened")
+            try:
+                pending.write_bytes(payload)
+                items = load_gear_items(pending)
+                pending.replace(target)
+            finally:
+                pending.unlink(missing_ok=True)
+            self._install_gear_items(items, "cache")
+            self._gear_source = str(reply.property("gear_source") or "Project 1999 Wiki")
             self._set_gear_status(
                 f"P99 item index · {len(self._gear_model.items):,} stats + effects · updated")
         except (OSError, EOFError, ValueError, sqlite3.Error) as error:
             if self._gear_model.items:
+                origin = ("Bundled" if self._gear_index_origin == "bundled" else "Cached")
                 self._set_gear_status(
-                    f"Cached P99 item index · {len(self._gear_model.items):,} "
+                    f"{origin} P99 item index · {len(self._gear_model.items):,} "
                     "stats + effects · refresh deferred")
             else:
                 if str(error) == "data signature does not match":
@@ -6135,7 +6271,7 @@ class GreenMarket(ParserWindow):
         self.status.setText(f"Refreshing PigParse {server}…")
         request = QNetworkRequest(QUrl(market_endpoint(server)))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         reply = self._network.get(request)
         reply.setProperty("market_server", server)
         reply.finished.connect(lambda: self._finished(reply))
@@ -6263,7 +6399,7 @@ class GreenMarket(ParserWindow):
         request = QNetworkRequest(QUrl(market_detail_api(server).format(
             item_name=quote(name, safe=""))))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.151")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.153")
         reply = self._network.get(request)
         reply.setProperty("market_item_name", name)
         reply.setProperty("market_server", server)

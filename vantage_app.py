@@ -69,6 +69,9 @@ if __name__ == "__main__":
             # not merely the lightweight portable helper.
             from vantage.helpers.application import CURRENT_VERSION
             from vantage.helpers.portable import data_dir
+            from vantage.parsers.market import load_bundled_gear_items
+            if not load_bundled_gear_items():
+                raise ValueError("The bundled Gear index is empty")
             marker = data_dir() / "portable-self-test.txt"
             marker.write_text(
                 f"{CURRENT_VERSION}\n{data_dir()}", encoding="utf-8")

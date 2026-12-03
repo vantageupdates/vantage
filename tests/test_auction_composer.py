@@ -453,3 +453,49 @@ def test_token_buttons_insert_into_the_correct_easy_template_field():
     assert composer.message_template.text() == "{items}"
     assert composer.item_template.text() == "{price}"
     composer.close()
+
+
+def test_spiked_lookup_is_visible_and_waits_for_an_explicit_choice():
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from vantage.parsers.market import load_bundled_gear_items
+
+    app = _app()
+    composer = AuctionComposer()
+    composer.set_catalog(load_bundled_gear_items())
+    composer.show()
+    composer.item_search.setFocus()
+    app.processEvents()
+    QTest.keyClicks(composer.item_search, "Spiked ")
+    app.processEvents()
+
+    assert composer.lookup_results.isVisible()
+    assert composer.lookup_results.count() > 1
+    assert not composer.add_button.isEnabled()
+    QTest.keyClick(composer.item_search, Qt.Key.Key_Return)
+    assert composer.items.rowCount() == 0
+    QTest.keyClick(composer.item_search, Qt.Key.Key_Down)
+    selected = composer.lookup_results.currentItem().text()
+    assert selected.casefold().startswith("spiked")
+    assert composer.add_button.isEnabled()
+    QTest.keyClick(composer.item_search, Qt.Key.Key_Return)
+    assert composer.items.rowCount() == 1
+    assert composer.items.item(0, 0).text() == selected
+    assert not composer.lookup_results.isVisible()
+    assert selected in composer.preview.toPlainText()
+    assert composer.selection_count.text() == "1 item"
+    assert not composer.hotbar_panel.isVisible()
+    composer.hotbar_toggle.click()
+    assert composer.hotbar_panel.isVisible()
+    composer.close()
+
+
+def test_empty_builder_distinguishes_unavailable_catalog_and_no_match():
+    _app()
+    composer = AuctionComposer()
+    assert "catalog unavailable" in composer.lookup_status.text().lower()
+    composer.set_catalog([GearItem("Jade Mace")])
+    composer.item_search.setText("unknown item")
+    assert "no matches" in composer.lookup_status.text().lower()
+    assert not composer.add_button.isEnabled()
+    composer.close()

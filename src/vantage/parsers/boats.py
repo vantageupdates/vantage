@@ -81,11 +81,11 @@ class BoatSchedules(ParserWindow):
         self.scroll_area.setWidget(body)
         layout.addWidget(self.scroll_area, 1)
         self.paused_notice = QLabel(
-            "Live schedules are off. Turn them on or press Refresh to resume.")
+            "Live schedules are off. Turn them on or press Refresh to load estimates.")
         self.paused_notice.setObjectName("BoatScheduleStatus")
         self.paused_notice.setWordWrap(True)
-        layout.addWidget(self.paused_notice)
-        self.paused_notice.setVisible(not self.monitoring_toggle.isChecked())
+        layout.insertWidget(2, self.paused_notice)
+        self._reflect_monitoring(self.monitoring_toggle.isChecked())
         self.content.addWidget(panel, 1)
         QWidget.setTabOrder(self.monitoring_toggle, self.refresh_button)
         QWidget.setTabOrder(self.refresh_button, self.group.server_selector)
@@ -95,6 +95,9 @@ class BoatSchedules(ParserWindow):
         with QSignalBlocker(self.monitoring_toggle):
             self.monitoring_toggle.setChecked(bool(checked))
         self.paused_notice.setVisible(not checked)
+        self.instructions.setVisible(bool(checked))
+        self.scroll_area.setVisible(bool(checked))
+        self.paused_notice.setAccessibleName(self.paused_notice.text())
 
     def _set_monitoring(self, checked):
         self._spells._boat_toggle.setChecked(bool(checked))
