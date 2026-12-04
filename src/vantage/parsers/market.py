@@ -74,7 +74,7 @@ ZAM_SEARCH_URL = "https://everquest.allakhazam.com/search.html?q={query}"
 ZAM_ORIGIN_HOST = "everquest.allakhazam.com"
 ZAM_TIMEOUT_MS = 6500
 ZAM_MAX_RETRIES = 1
-P99_ITEM_TIMEOUT_MS = 6500
+P99_ITEM_TIMEOUT_MS = 10000
 P99_ITEM_MAX_RETRIES = 1
 P99_ENTITY_TIMEOUT_MS = 8000
 P99_ENTITY_MAX_RETRIES = 1
@@ -2527,6 +2527,11 @@ class WikiItemCard(UniformScaleDialog):
         self.source.setText(
             "PROJECT 1999 WIKI · " +
             ("LOCAL CACHE · CHECKING…" if self._p99_origin else "CHECKING…"))
+        if not self._p99_origin:
+            self.stats.setText("Loading item details…")
+            self.price.setText(
+                f"PigParse {self.server} · {self._pig_price_text}\n"
+                f"P99 Wiki {self.server} · loading price…")
         self._render_obtaining()
         _announce_accessible(
             self, f"Checking P99 and Allakhazam sources for {self.item_name}")
@@ -2606,10 +2611,14 @@ class WikiItemCard(UniformScaleDialog):
             "PROJECT 1999 WIKI · " +
             ("CACHED FALLBACK" if cached else "UNAVAILABLE"))
         self.source.setToolTip(str(message))
-        if not cached and self.stats.text() == "Loading item details…":
+        if not cached:
             self.stats.setText(
-                "P99 item details are temporarily unavailable. Use Open P99 "
-                f"Wiki or Retry sources.\n\nDetails: {message}")
+                "P99 item details are temporarily unavailable. "
+                "Use Open P99 Wiki or Retry sources.<br><br>Details: "
+                + html.escape(str(message)))
+            self.price.setText(
+                f"PigParse {self.server} · {self._pig_price_text}\n"
+                f"P99 Wiki {self.server} · price source unavailable")
         if token is not None:
             self._finish_source_part(
                 "p99", "cached fallback" if cached else "unavailable", token)
@@ -2780,6 +2789,19 @@ class WikiItemCard(UniformScaleDialog):
                 "does not confirm: " + ", ".join(names))
             self.quest_use.setToolTip(
                 "Allakhazam covers modern EverQuest; these quest names are not P99-confirmed")
+            return
+
+        unavailable = [label for key, label in (
+            ("p99", "P99"), ("zam", "Allakhazam"))
+            if self._source_state.get(key) == "unavailable"]
+        if unavailable:
+            message = "Could not verify related quests: " + " and ".join(
+                unavailable) + " unavailable"
+            self.quest_use.setText(f"<b>Quest use</b> · {message}")
+            self.quest_use.setAccessibleName(f"Quest use: {message}")
+            self.quest_use.setAccessibleDescription(message)
+            self.quest_use.setToolTip(
+                "A source failed to load; use Retry sources to check again")
             return
 
         message = "No related quest listed by P99 or Allakhazam"
@@ -4760,7 +4782,7 @@ class GreenMarket(ParserWindow):
         request = QNetworkRequest(QUrl(page_url(zone_reference_title(requested))))
         request.setTransferTimeout(P99_ENTITY_TIMEOUT_MS)
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         reply = self._network.get(request)
         reply.finished.connect(lambda: self._zone_finished(
             reply, requested, cached_path))
@@ -4901,7 +4923,7 @@ class GreenMarket(ParserWindow):
             slug=quote(target.replace(" ", "_"), safe=""))))
         request.setTransferTimeout(P99_ENTITY_TIMEOUT_MS)
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         reply = self._network.get(request)
         reply.finished.connect(lambda: self._zone_npc_drops_finished(
             reply, mob, target, key, cache_path))
@@ -5261,10 +5283,9 @@ class GreenMarket(ParserWindow):
         if wiki_access.status():
             card.set_p99_error(wiki_access.status(), bool(card._p99_origin), token)
             return None
-        request = QNetworkRequest(QUrl(P99_WIKI_API.format(
-            slug=quote(wiki_name.replace(" ", "_"), safe=""))))
+        request = QNetworkRequest(QUrl(page_url(wiki_name)))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         reply = self._network.get(request)
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -5355,7 +5376,7 @@ class GreenMarket(ParserWindow):
             return None
         request = QNetworkRequest(QUrl(safe_url))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         reply = self._network.get(request)
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -5493,7 +5514,7 @@ class GreenMarket(ParserWindow):
         request = QNetworkRequest(QUrl(P99_WIKI_API.format(
             slug=quote(str(target).replace(" ", "_"), safe=""))))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         request.setTransferTimeout(P99_ENTITY_TIMEOUT_MS)
         reply = self._network.get(request)
         context = {
@@ -5609,7 +5630,7 @@ class GreenMarket(ParserWindow):
                         filename=quote(str(image_name), safe="._-"))))
                 image_request.setHeader(
                     QNetworkRequest.KnownHeaders.UserAgentHeader,
-                    "Vantage/1.44.155")
+                    "Vantage/1.44.156")
                 image_request.setTransferTimeout(P99_ITEM_TIMEOUT_MS)
                 image_reply = self._network.get(image_request)
                 image_reply.finished.connect(
@@ -5855,7 +5876,7 @@ class GreenMarket(ParserWindow):
     def _refresh_gear_index(self):
         request = QNetworkRequest(QUrl(GEAR_META_URL))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         reply = self._network.get(request)
         reply.finished.connect(lambda: self._gear_meta_finished(reply))
 
@@ -5883,7 +5904,7 @@ class GreenMarket(ParserWindow):
             request = QNetworkRequest(QUrl(GEAR_DB_URL))
             request.setHeader(
                 QNetworkRequest.KnownHeaders.UserAgentHeader,
-                "Vantage/1.44.155")
+                "Vantage/1.44.156")
             db_reply = self._network.get(request)
             db_reply.setProperty("expected_sha256", expected)
             db_reply.setProperty("gear_source", source)
@@ -6271,7 +6292,7 @@ class GreenMarket(ParserWindow):
         self.status.setText(f"Refreshing PigParse {server}…")
         request = QNetworkRequest(QUrl(market_endpoint(server)))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         reply = self._network.get(request)
         reply.setProperty("market_server", server)
         reply.finished.connect(lambda: self._finished(reply))
@@ -6399,7 +6420,7 @@ class GreenMarket(ParserWindow):
         request = QNetworkRequest(QUrl(market_detail_api(server).format(
             item_name=quote(name, safe=""))))
         request.setHeader(
-            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.155")
+            QNetworkRequest.KnownHeaders.UserAgentHeader, "Vantage/1.44.156")
         reply = self._network.get(request)
         reply.setProperty("market_item_name", name)
         reply.setProperty("market_server", server)

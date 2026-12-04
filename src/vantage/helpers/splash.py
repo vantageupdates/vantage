@@ -44,7 +44,7 @@ class StartupSplash(QWidget):
         self.subtitle.setWordWrap(True)
         copy.addWidget(self.subtitle)
         self.creator = QLabel(
-            "Mindflux")
+            "Made by Mindflux - P99 Green")
         self.creator.setObjectName("StartupSplashCreator")
         self.creator.setWordWrap(True)
         copy.addWidget(self.creator)

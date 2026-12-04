@@ -239,11 +239,11 @@ for scale in (.5, .75, 1):
     command_rect = physical_rect(bar.action_frame)
     ticker_rect = physical_rect(bar.notification_rail)
     viewport_rect = QRectF(bar.rect())
-    # A replica scales the command/ticker lanes, not the readable 30px chrome.
+    # A replica scales the command/ticker lanes, not the compact 26 px header.
     # Validate rendered geometry instead of the former fully-scaled height.
     result['presets'].append(
         bar.width() == round(bar._design_size.width() * scale) and
-        29 <= header_rect.height() <= 31 and
+        25 <= header_rect.height() <= 27 and
         viewport_rect.contains(command_rect) and
         viewport_rect.contains(ticker_rect) and
         command_rect.top() + .5 >= header_rect.bottom() and

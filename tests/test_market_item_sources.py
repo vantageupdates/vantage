@@ -440,3 +440,36 @@ def test_retry_cancels_prior_p99_and_zam_requests():
 
     assert p99.aborted == 1 and zam.aborted == 1
     assert untouched.aborted == 0
+
+
+def test_item_timeout_keeps_local_data_and_retry_can_restore_quest_and_price():
+    app = QApplication.instance() or QApplication([])
+    name = "Breezeboot's Frigid Gnasher"
+    card = WikiItemCard({
+        "n": name, "_gear": market.GearItem(
+            name, nodrop=1, era="velious", clickName="Knockback")})
+    card.begin_source_request(1)
+    card.set_p99_error("Timed out", token=1)
+    card.set_zam_error("Unavailable", token=1)
+    assert "NO DROP" in card.attributes.text()
+    assert "Knockback" in card.attributes.text()
+    assert "Could not verify related quests: P99 and Allakhazam unavailable" in (
+        card.quest_use.text())
+    assert "Timed out" in card.stats.text()
+    assert "price source unavailable" in card.price.text()
+    assert "loading price" not in card.price.text()
+
+    card.begin_source_request(2)
+    assert "Loading item details" in card.stats.text()
+    assert "loading price" in card.price.text()
+    assert card.set_p99_error("Stale error", token=1) is False
+    card.set_item_data({
+        "name": name, "stats": "DMG: 20",
+        "related_quests": [{"name": "The Pirate Ship", "target": "The Pirate Ship"}],
+    }, token=2)
+    card.set_zam_error("Unavailable", token=2)
+    assert "DMG: 20" in card.stats.text()
+    assert "The Pirate Ship" in card.quest_use.text()
+    assert "no recognized recent price" in card.price.text()
+    app.processEvents()
+    card.close()

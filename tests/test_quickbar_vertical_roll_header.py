@@ -260,7 +260,7 @@ def test_tiny_horizontal_quickbar_keeps_full_header_and_scaled_command_lanes(tmp
     assert completed.returncode == 0, completed.stderr[-6000:]
     result = json.loads(completed.stdout.strip().splitlines()[-1])
     for case in result['cases']:
-        assert 29 <= case['header_height'] <= 33
+        assert 25 <= case['header_height'] <= 27
         assert case['root_inside'] is True
         assert case['actions_inside'] is True
         assert case['rail_inside'] is True
@@ -270,7 +270,7 @@ def test_tiny_horizontal_quickbar_keeps_full_header_and_scaled_command_lanes(tmp
         assert case['volume_accessible'] is True
         assert case['roll_same_width'] is True
         assert case['roll_same_scale'] is True
-        assert 29 <= case['roll_header_height'] <= 33
+        assert 25 <= case['roll_header_height'] <= 27
         assert case['rolled_volume'] is True
         assert case['roll_idempotent'] is True
         assert case['expand_exact'] is True

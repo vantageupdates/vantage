@@ -194,12 +194,12 @@ for scale in (.5, .75, 1):
     header_rect = physical_rect(bar._menu)
     command_rect = physical_rect(bar.action_frame)
     ticker_rect = physical_rect(bar.notification_rail)
-    # The body is a replica, but chrome stays physically readable at 30px.
+    # The body is a replica, but chrome stays readable in a compact 26 px strip.
     # Its launch target and notification lane must stay fully inside it.
     preset_cases.append(
         bar.width() == round(bar._design_size.width() * scale) and
         bar.height() == bar._horizontal_required_height(transform) and
-        29 <= header_rect.height() <= 31 and
+        25 <= header_rect.height() <= 27 and
         viewport_rect.contains(physical_rect(button)) and
         viewport_rect.contains(command_rect) and
         viewport_rect.contains(ticker_rect) and

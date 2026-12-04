@@ -673,7 +673,7 @@ class QuickBar(ParserWindow):
         self._announced_update_receipt = ""
         self._update_receipt_announcement_pending = False
         super().__init__()
-        self._header_root_base_margins = (5, 3, 5, 3)
+        self._header_root_base_margins = (5, 1, 5, 1)
         # Qt normally suppresses tooltips while EverQuest owns focus. This
         # attribute keeps hover help available without activating Vantage.
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
@@ -1495,7 +1495,7 @@ class QuickBar(ParserWindow):
         return self._authored_header_height()
 
     def _authored_header_height(self):
-        return 24 if self._orientation == "vertical" else 30
+        return 24 if self._orientation == "vertical" else 26
 
     def _horizontal_required_height(self, scale):
         logical_header = round(self._horizontal_header_height() / scale)
@@ -1928,7 +1928,7 @@ class QuickBar(ParserWindow):
         self._roll_button.setVisible(not vertical)
         self._minimize_button.setVisible(not vertical)
         header_margin = 3 if vertical else 5
-        header_vertical_margin = 2 if vertical else 3
+        header_vertical_margin = 2 if vertical else 1
         self._menu_content.setContentsMargins(
             header_margin, header_vertical_margin,
             header_margin, header_vertical_margin)
