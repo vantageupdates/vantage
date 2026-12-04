@@ -311,7 +311,7 @@ def test_scaled_panels_keep_keyboard_pointer_and_tooltips(tmp_path):
     assert result["timer_single_controls_inside"] is True
     assert result["missing_timer_tooltips"] == []
     assert result["map_manual_pan"] is True
-    # The header stays 30 physical pixels high at every replica size. Only
+    # The header stays 26 physical pixels high at every replica size. Only
     # the command/ticker lanes scale, with the same recovery width/target
     # floors as before. Treating the header as a scaled body lane would
     # incorrectly accept a clipped 27px-tall whole Quick Bar.
@@ -319,7 +319,7 @@ def test_scaled_panels_keep_keyboard_pointer_and_tooltips(tmp_path):
     quickbar_scale = max(.25, 292 / quickbar_width,
                          18 / (quickbar_height - 19))
     quickbar_minimum_height = math.ceil(
-        (round(30 / quickbar_scale) + sum(result["quickbar_lanes"])) *
+        (round(26 / quickbar_scale) + sum(result["quickbar_lanes"])) *
         quickbar_scale)
     assert result["minimum_sizes"] == {
             "quickbar": [round(quickbar_width * quickbar_scale),

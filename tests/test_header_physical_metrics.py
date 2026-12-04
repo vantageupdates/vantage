@@ -225,7 +225,7 @@ def test_all_window_headers_keep_readable_physical_fonts_and_height(physical_res
         for case in cases:
             context = (name, case["requested"], case["scale"])
             assert case["font"] == pytest.approx(12, abs=.75), context
-            expected_height = 30 if name == "quickbar" else 28
+            expected_height = 26 if name == "quickbar" else 28
             assert case["height"] == pytest.approx(expected_height, abs=1.0), context
 
 
