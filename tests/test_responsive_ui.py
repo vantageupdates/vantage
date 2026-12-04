@@ -90,7 +90,7 @@ def test_splash_reports_real_loading_progress_and_closes():
     assert splash.accessibleDescription() == splash.status.text()
     assert splash.findChild(
         QLabel, "StartupSplashCreator").text() == (
-            "Created by Mindflux / Harmflux · P99 Green Server")
+            "Mindflux")
 
     splash.complete()
     assert splash.progress.value() == 100

@@ -107,5 +107,9 @@ if __name__ == "__main__":
     if APP.startup_aborted:
         raise SystemExit(0)
     APP.setQuitOnLastWindowClosed(False)
+    from vantage.helpers import config
+    from vantage.helpers.desktop_shortcut import schedule_desktop_shortcut
+    schedule_desktop_shortcut(
+        config.data['general'].get('maintain_desktop_shortcut', True))
 
     sys.exit(APP.exec())

@@ -979,6 +979,13 @@ class SettingsWindow(UniformScaleDialog):
             'The Quick Bar opens automatically; every other tool stays '
             'hidden until you select it')
         gsl.addRow('When Vantage starts', startup_state)
+        desktop_shortcut = QCheckBox()
+        desktop_shortcut.setObjectName('general:maintain_desktop_shortcut')
+        desktop_shortcut.setAccessibleName('Maintain Vantage desktop shortcut')
+        desktop_shortcut.setToolTip(
+            'On launch, create or repair the shortcut to this Vantage executable. '
+            'Turning this off leaves existing shortcuts in place.')
+        gsl.addRow('Maintain desktop shortcut', desktop_shortcut)
         reduce_motion = QCheckBox()
         reduce_motion.setObjectName('general:reduce_motion')
         reduce_motion.setToolTip(

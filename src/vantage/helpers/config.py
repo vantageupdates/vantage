@@ -670,6 +670,8 @@ def verify_settings():
         'rolled',
         lambda value: value in ('rolled', 'minimized', 'normal')
     )
+    data['general']['maintain_desktop_shortcut'] = get_setting(
+        data['general'].get('maintain_desktop_shortcut', True), True)
     if data['general'].get('update_system_version', 0) < 1:
         data['general']['update_check'] = True
         data['general']['update_system_version'] = 1

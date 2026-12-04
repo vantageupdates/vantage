@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = r"""
 import json
 from pathlib import Path
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QCheckBox, QFileDialog
 from vantage.helpers import config
 from vantage.helpers.application import VantageApp
 from vantage.helpers.portable import resolve_portable_path
@@ -74,7 +74,14 @@ if trigger_saved:
                          if index == item_index and field == field_index)
     trigger_combo.setCurrentIndex(trigger_combo.findData('builtin:arcane-bloom'))
 sound_settings._save()
+desktop_shortcut = settings._widget_stack.findChild(
+    QCheckBox, 'general:maintain_desktop_shortcut')
+assert desktop_shortcut.isChecked()
+desktop_shortcut.setChecked(False)
 settings._save()
+assert config.data['general']['maintain_desktop_shortcut'] is False
+settings._set_values()
+assert not desktop_shortcut.isChecked()
 # Reuse the same SettingsWindow for two more editing sessions. Both ways of
 # dismissing it must restore the value saved by the immediately prior session.
 settings.show()
